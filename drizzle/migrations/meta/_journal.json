@@ -15,6 +15,13 @@
       "when": 1793785567966,
       "tag": "0001_employees_store_scoped_update",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1795807030166,
+      "tag": "0002_harden_targets_employees_stores",
+      "breakpoints": true
     }
   ]
 }
