@@ -115,7 +115,8 @@ export const saveEntryCalculation = createServerFn({ method: "POST" })
     });
 
     // persiste resultados por critério
-    await supabase.from("employee_criterion_results").delete().eq("entry_id", data.entry_id);
+    const { error: delErr } = await supabaseAdmin.from("employee_criterion_results").delete().eq("entry_id", data.entry_id);
+    if (delErr) throw new Error(delErr.message);
     if (data.results.length > 0) {
       const rows = data.results.map((r) => ({
         entry_id: data.entry_id,
@@ -125,7 +126,7 @@ export const saveEntryCalculation = createServerFn({ method: "POST" })
         note: r.note ?? null,
         value_awarded: output.lines.find((l) => l.criterion_id === r.criterion_id)?.awarded ?? 0,
       }));
-      const { error } = await supabase.from("employee_criterion_results").insert(rows);
+      const { error } = await supabaseAdmin.from("employee_criterion_results").insert(rows);
       if (error) throw new Error(error.message);
     }
 
@@ -139,7 +140,7 @@ export const saveEntryCalculation = createServerFn({ method: "POST" })
       computed_by: userId,
     };
 
-    const { error: updErr } = await supabase
+    const { error: updErr } = await supabaseAdmin
       .from("employee_period_entries")
       .update({
         base_value: base,

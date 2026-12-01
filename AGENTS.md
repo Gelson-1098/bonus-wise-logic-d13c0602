@@ -17,3 +17,4 @@
 - Benefit store comparisons use the shared official identity resolver, and edits must retain their existing entry and competence, to prevent alias mismatches and stale edits creating rows.
 - Employee updates are store-scoped at the database boundary (can_access_store): managers add, rename and deactivate employees only in their authorized stores; hard DELETE stays Master-only to preserve history.
 - Monthly payment-copy composition uses loaded historical calculation snapshots and period approval in a pure browser-safe helper; ambiguous compositions remain pending to avoid changing official payouts, the bonus engine or screen totals.
+- Bonus decision columns (period approval/close/pay, entry values/status/snapshot/position, criterion results) are guarded by DB triggers/RLS for non-Master; the official calculation writes them via the server admin client after RLS-validated reads, to prevent self-approved payouts.

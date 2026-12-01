@@ -20,21 +20,22 @@ export type Database = {
           key: string
           updated_at: string
           updated_by: string | null
-          value: Json
+          value: NonNullable<Json>
         }
+        ComputedFields: never
         Insert: {
           description?: string | null
           key: string
           updated_at?: string
           updated_by?: string | null
-          value: Json
+          value: NonNullable<Json>
         }
         Update: {
           description?: string | null
           key?: string
           updated_at?: string
           updated_by?: string | null
-          value?: Json
+          value?: NonNullable<Json>
         }
         Relationships: []
       }
@@ -54,6 +55,7 @@ export type Database = {
           user_email: string | null
           user_id: string | null
         }
+        ComputedFields: never
         Insert: {
           action: string
           created_at?: string
@@ -98,6 +100,7 @@ export type Database = {
           store_id: string | null
           value: number | null
         }
+        ComputedFields: never
         Insert: {
           benefit_type?: string | null
           company_value?: number | null
@@ -163,6 +166,7 @@ export type Database = {
           version_id: string
           weight_pct: number | null
         }
+        ComputedFields: never
         Insert: {
           active?: boolean
           category?: string | null
@@ -253,6 +257,7 @@ export type Database = {
           version_id: string | null
           year: number
         }
+        ComputedFields: never
         Insert: {
           closed_at?: string | null
           closed_by?: string | null
@@ -260,7 +265,7 @@ export type Database = {
           id?: string
           month: number
           paid_at?: string | null
-          quarter?: number | null
+          quarter?: never
           reopen_reason?: string | null
           reopened_at?: string | null
           reopened_by?: string | null
@@ -282,7 +287,7 @@ export type Database = {
           id?: string
           month?: number
           paid_at?: string | null
-          quarter?: number | null
+          quarter?: never
           reopen_reason?: string | null
           reopened_at?: string | null
           reopened_by?: string | null
@@ -334,6 +339,7 @@ export type Database = {
           updated_at: string
           year: number
         }
+        ComputedFields: never
         Insert: {
           alert_pct?: number
           created_at?: string
@@ -394,6 +400,7 @@ export type Database = {
           updated_at: string
           value_awarded: number
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
           criterion_id: string
@@ -453,6 +460,7 @@ export type Database = {
           store_id: string
           updated_at: string
         }
+        ComputedFields: never
         Insert: {
           approved_value?: number | null
           base_value?: number | null
@@ -541,6 +549,7 @@ export type Database = {
           terminated_at: string | null
           updated_at: string
         }
+        ComputedFields: never
         Insert: {
           active?: boolean
           bonus_eligible?: boolean
@@ -605,6 +614,7 @@ export type Database = {
           name: string
           updated_at: string
         }
+        ComputedFields: never
         Insert: {
           active?: boolean
           base_value?: number | null
@@ -637,6 +647,7 @@ export type Database = {
           must_change_password: boolean
           updated_at: string
         }
+        ComputedFields: never
         Insert: {
           active?: boolean
           created_at?: string
@@ -673,9 +684,10 @@ export type Database = {
           updated_at: string
           year: number
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
-          faturamento_base_meta?: number | null
+          faturamento_base_meta?: never
           id?: string
           imported_at?: string
           imported_by?: string | null
@@ -690,7 +702,7 @@ export type Database = {
         }
         Update: {
           created_at?: string
-          faturamento_base_meta?: number | null
+          faturamento_base_meta?: never
           id?: string
           imported_at?: string
           imported_by?: string | null
@@ -724,6 +736,7 @@ export type Database = {
           record_type: string | null
           store_id: string | null
         }
+        ComputedFields: never
         Insert: {
           employee_id?: string | null
           id?: string
@@ -771,6 +784,7 @@ export type Database = {
           scores: Json | null
           store_id: string
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
           created_by?: string | null
@@ -811,6 +825,7 @@ export type Database = {
           status: string | null
           store_id: string
         }
+        ComputedFields: never
         Insert: {
           action_plan?: string | null
           created_at?: string
@@ -862,6 +877,7 @@ export type Database = {
           version: number
           year: number
         }
+        ComputedFields: never
         Insert: {
           base_year: number
           created_at?: string
@@ -924,6 +940,7 @@ export type Database = {
           updated_at: string
           updated_by: string | null
         }
+        ComputedFields: never
         Insert: {
           base_history?: number | null
           created_at?: string
@@ -979,6 +996,7 @@ export type Database = {
           state: string | null
           updated_at: string
         }
+        ComputedFields: never
         Insert: {
           active?: boolean
           city?: string | null
@@ -1023,6 +1041,7 @@ export type Database = {
           training_date: string | null
           training_name: string | null
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
           employee_id: string
@@ -1073,6 +1092,7 @@ export type Database = {
           role: Database["public"]["Enums"]["app_role"]
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
           id?: string
@@ -1094,6 +1114,7 @@ export type Database = {
           store_id: string
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
           id?: string
@@ -1145,7 +1166,7 @@ export type Database = {
         }
         Returns: boolean
       }
-      is_master: { Args: never; Returns: boolean }
+      is_master: { Args: Record<PropertyKey, never>; Returns: boolean }
       save_bonus_rule_draft: {
         Args: {
           _criteria: Json
