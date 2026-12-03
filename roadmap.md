@@ -1,5 +1,12 @@
 # Roadmap
 
+## Base compartilhada de colaboradores
+- [ ] Garantir cadastro/desativação Gerente por loja e ocultar inativos do preenchimento aberto de bônus e benefícios, preservando históricos fechados
+- [ ] Corrigir identificação de Jabaquara e listas de colaboradores por loja
+- [ ] Permitir atualização da base por Excel sem duplicar nem alterar históricos
+- [ ] Validar listas autenticadas, importação, persistência e testes
+- [x] Confirmado: contas de login permanecem separadas do cadastro de colaboradores
+
 ## Publicação solicitada
 - [x] Corrigir e validar a composição histórica da cópia de pagamento sem alterar o motor
 - [x] Solicitar publicação da cópia corrigida; os dois alertas anteriores de permissões permanecem informados

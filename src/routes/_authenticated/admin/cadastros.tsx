@@ -341,6 +341,7 @@ function PositionsTab({ editable }: { editable: boolean }) {
 function EmployeesTab({ editable }: { editable: boolean }) {
   const qc = useQueryClient();
   const [storeFilter, setStoreFilter] = useState("todas");
+  const [showInactive, setShowInactive] = useState(false);
   const [openNew, setOpenNew] = useState(false);
   const [openImport, setOpenImport] = useState(false);
   const [editing, setEditing] = useState<{ id: string; full_name: string } | null>(null);
@@ -386,13 +387,14 @@ function EmployeesTab({ editable }: { editable: boolean }) {
   }, [positions.data]);
 
   const employees = useQuery({
-    queryKey: ["employees", storeFilter],
+    queryKey: ["employees", storeFilter, showInactive],
     queryFn: async () => {
       let q = supabase
         .from("employees")
         .select("id,full_name,registration,cpf,active,bonus_eligible,store_id,position_id,stores(name)")
         .order("full_name");
       if (storeFilter !== "todas") q = q.eq("store_id", storeFilter);
+      if (!showInactive) q = q.eq("active", true);
       const { data, error } = await q;
       if (error) throw new Error(error.message);
       return data ?? [];
@@ -404,11 +406,11 @@ function EmployeesTab({ editable }: { editable: boolean }) {
       id: string;
       patch: { full_name?: string; active?: boolean; bonus_eligible?: boolean; position_id?: string; store_id?: string };
     }) => {
-      const { error } = await supabase.from("employees").update(v.patch).eq("id", v.id);
-      if (error) throw new Error(error.message);
+      const { data, error } = await supabase.from("employees").update(v.patch).eq("id", v.id).select("id").single();
+      if (error || !data) throw new Error(error?.message ?? "Alteração não confirmada. Verifique o acesso à loja.");
     },
     onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ["employees"] });
+      qc.invalidateQueries();
       setEditing(null);
       setDeactivating(null);
     },
@@ -417,6 +419,15 @@ function EmployeesTab({ editable }: { editable: boolean }) {
 
   const save = useMutation({
     mutationFn: async () => {
+      const { data: existing, error: lookupError } = await supabase.from("employees")
+        .select("id,full_name,registration,cpf").eq("store_id", form.store_id);
+      if (lookupError) throw new Error(lookupError.message);
+      const normalize = (value: string | null) => (value ?? "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim().toLowerCase();
+      if ((existing ?? []).some((employee) => normalize(employee.full_name) === normalize(form.full_name) ||
+        (form.registration && normalize(employee.registration) === normalize(form.registration)) ||
+        (form.cpf && employee.cpf?.replace(/\D/g, "") === form.cpf.replace(/\D/g, "")))) {
+        throw new Error("Colaborador já cadastrado nesta loja. Edite ou reative o cadastro existente.");
+      }
       const { error } = await supabase.from("employees").insert({
         full_name: form.full_name,
         store_id: form.store_id,
@@ -439,7 +450,8 @@ function EmployeesTab({ editable }: { editable: boolean }) {
     <Card>
       <CardHeader className="flex-row flex-wrap items-center justify-between gap-3">
         <CardTitle className="text-base">{employees.data?.length ?? 0} colaborador(es)</CardTitle>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <Label className="flex items-center gap-2 text-xs"><Switch checked={showInactive} onCheckedChange={setShowInactive} />Mostrar inativos</Label>
           <Select value={storeFilter} onValueChange={setStoreFilter}>
             <SelectTrigger className="w-[220px]">
               <SelectValue />
@@ -455,9 +467,9 @@ function EmployeesTab({ editable }: { editable: boolean }) {
           </Select>
           {editable && (
             <>
-              <Button size="sm" variant="outline" onClick={() => setOpenImport(true)}>
+              {isMaster && <Button size="sm" variant="outline" onClick={() => setOpenImport(true)}>
                 <Upload className="size-4" /> Importar
-              </Button>
+              </Button>}
               <Button size="sm" onClick={() => setOpenNew(true)}>
                 <Plus className="size-4" /> Novo
               </Button>
@@ -590,8 +602,8 @@ function EmployeesTab({ editable }: { editable: boolean }) {
           <AlertDialogHeader>
             <AlertDialogTitle>Excluir colaborador</AlertDialogTitle>
             <AlertDialogDescription>
-              {deactivating?.full_name} será desativado e deixará de aparecer nas novas seleções. O histórico de
-              benefícios, metas e lançamentos anteriores será preservado.
+              {deactivating?.full_name} será desativado e deixará de aparecer no preenchimento aberto de bônus e benefícios.
+              Os registros de competências aprovadas, fechadas e pagas serão preservados.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
@@ -680,7 +692,7 @@ function EmployeesTab({ editable }: { editable: boolean }) {
         stores={visibleStores}
         positions={positions.data ?? []}
         existing={employees.data ?? []}
-        onSaved={() => qc.invalidateQueries({ queryKey: ["employees"] })}
+        onSaved={() => qc.invalidateQueries()}
       />
     </Card>
   );

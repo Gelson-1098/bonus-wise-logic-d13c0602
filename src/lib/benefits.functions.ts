@@ -9,7 +9,8 @@ import {
   type BenefitParameter,
 } from "@/lib/benefits-types";
 import { findDbStore, resolveStore } from "@/lib/store-registry";
-import { assertBenefitEditScope, benefitPeriodClosed, belongsToBenefitStore, storeBenefitEntries } from "@/lib/benefits-access";
+import { assertBenefitEditScope, benefitPeriodClosed, belongsToBenefitStore, findBenefitStore, storeBenefitEntries } from "@/lib/benefits-access";
+import { employeeVisibleForFilling } from "./employee-visibility";
 
 type AuthenticatedContext = {
   supabase: any;
@@ -74,15 +75,10 @@ async function loadAccess(context: AuthenticatedContext) {
 
 async function resolveAuthorizedStore(context: AuthenticatedContext, requestedName: string): Promise<StoreAccess> {
   const access = await loadAccess(context);
-  const resolution = resolveStore({ name: requestedName });
-  if (resolution.status !== "ok" || !resolution.store) {
-    throw new Error("Loja não encontrada no cadastro oficial.");
-  }
-
   const admin = await getAdmin();
   const storesResult = await admin.from("stores").select("id,name,code").eq("active", true);
   if (storesResult.error) throw new Error("Não foi possível validar a loja selecionada.");
-  const store = findDbStore(resolution.store, storesResult.data ?? []);
+  const store = findBenefitStore(requestedName, storesResult.data ?? []);
   if (!store) throw new Error("Loja não encontrada no cadastro ativo.");
   if (!access.isMaster && !access.storeIds.has(store.id)) {
     throw new Error("Você não possui acesso aos benefícios desta loja.");
@@ -244,13 +240,13 @@ export const listBenefitEmployees = createServerFn({ method: "GET" })
     const loaded = await loadStoreEntries(data.year, store.name);
     const linkedIds = new Set(loaded.entries.filter((entry) => entry.month === data.month).map((entry) => entry.employeeId).filter(Boolean));
     const term = normalizeName(data.search);
-    let employeesQuery = loaded.admin
+    const employeesQuery = loaded.admin
       .from("employees")
       .select("id,full_name,registration,store_id,position_id,positions(name)")
       .eq("active", true)
+      .eq("store_id", store.id)
       .order("full_name")
       .limit(300);
-    if (!store.isMaster) employeesQuery = employeesQuery.eq("store_id", store.id);
     const employeesResult = await employeesQuery;
     if (employeesResult.error) throw new Error("Não foi possível carregar os funcionários oficiais.");
     return (employeesResult.data ?? [])
@@ -371,6 +367,16 @@ export const getBenefitEntries = createServerFn({ method: "GET" })
       .like("key", `benefits_data_${data.year}%`);
     if (result.error) throw new Error("Não foi possível carregar os benefícios.");
 
+    const [employeeResult, statusResult] = await Promise.all([
+      admin.from("employees").select("id,full_name,store_id,active").in("store_id", [...authorizedStoreIds]).eq("active", false),
+      admin.from("app_settings").select("value").eq("key", `benefits_period_statuses_${data.year}`).maybeSingle(),
+    ]);
+    if (employeeResult.error || statusResult.error) throw new Error("Não foi possível validar colaboradores e competências.");
+    const inactive = employeeResult.data ?? [];
+    const statusValue = statusResult.data?.value;
+    const statuses = statusValue && typeof statusValue === "object" && !Array.isArray(statusValue)
+      ? statusValue as Record<string, string> : {};
+
     const rows = result.data ?? [];
     const legacyKey = `benefits_data_${data.year}`;
     const legacy = rows.find((row) => row.key === legacyKey);
@@ -388,11 +394,11 @@ export const getBenefitEntries = createServerFn({ method: "GET" })
     }
 
     return merged.filter((entry) => {
-      const resolution = resolveStore({ name: entry.storeName });
-      const registeredStore = resolution.status === "ok" && resolution.store
-        ? findDbStore(resolution.store, authorized.stores)
-        : null;
+      const registeredStore = findBenefitStore(entry.storeName, authorized.stores);
       if (entry.year !== data.year || !registeredStore || !authorizedStoreIds.has(registeredStore.id)) return false;
+      const isInactive = inactive.some((employee) => entry.employeeId ? employee.id === entry.employeeId :
+        employee.store_id === registeredStore.id && normalizeName(employee.full_name) === normalizeName(entry.collaborator));
+      if (!employeeVisibleForFilling(!isInactive, benefitPeriodClosed(statuses, entry.storeName, entry.month) ? "fechado" : "aberto")) return false;
       if (data.month && entry.month !== data.month) return false;
       if (data.storeName && data.storeName !== "TODAS") {
         return belongsToBenefitStore(entry.storeName, data.storeName);

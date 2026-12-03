@@ -53,11 +53,11 @@ export function EmployeeImportDialog({ open, onOpenChange, stores, positions, ex
     if (!row.positionId) return "Cargo não identificado";
     const registration = normalizeKey(row.registration);
     const cpf = row.cpf.replace(/\D/g, "");
-    if ((registration && duplicates.registrations.has(registration)) || (cpf && duplicates.cpfs.has(cpf)) || duplicates.names.has(`${normalizeKey(row.fullName)}|${row.storeId}`)) return "Já cadastrado";
+    if ((registration && duplicates.registrations.has(registration)) || (cpf && duplicates.cpfs.has(cpf)) || duplicates.names.has(`${normalizeKey(row.fullName)}|${row.storeId}`)) return "Atualizar cadastro";
     return "Pronto";
   };
-  const validRows = rows.filter((row) => status(row) === "Pronto");
-  const unresolved = rows.filter((row) => !["Pronto", "Já cadastrado"].includes(status(row))).length;
+  const validRows = rows.filter((row) => ["Pronto", "Atualizar cadastro"].includes(status(row)));
+  const unresolved = rows.filter((row) => !["Pronto", "Atualizar cadastro"].includes(status(row))).length;
 
   async function selectFile(file?: File) {
     if (!file) return;
@@ -82,7 +82,7 @@ export function EmployeeImportDialog({ open, onOpenChange, stores, positions, ex
     setSaving(true);
     try {
       const result = await saveImport({ data: { rows: validRows.map((row) => ({ full_name: row.fullName, store_id: row.storeId, position_id: row.positionId, registration: row.registration || null, cpf: row.cpf || null })) } });
-      toast.success(`${result.imported} colaborador(es) importado(s).`, result.skipped ? { description: `${result.skipped} duplicado(s) ignorado(s).` } : undefined);
+      toast.success(`${result.imported} criado(s), ${result.updated} atualizado(s).`, result.skipped ? { description: `${result.skipped} registro(s) sem alteração.` } : undefined);
       setRows([]); setFileName(""); onOpenChange(false); onSaved();
     } catch (error) {
       toast.error("Importação não concluída", { description: error instanceof Error ? error.message : String(error) });
@@ -99,9 +99,9 @@ export function EmployeeImportDialog({ open, onOpenChange, stores, positions, ex
           <div className="flex flex-wrap items-center gap-2 text-sm"><Badge variant="secondary">{rows.length} registro(s)</Badge><Badge variant="outline">{validRows.length} pronto(s)</Badge>{unresolved > 0 && <Badge variant="destructive">{unresolved} para corrigir</Badge>}</div>
           <div className="rounded-lg border"><Table><TableHeader><TableRow><TableHead>Linha</TableHead><TableHead className="min-w-52">Funcionário</TableHead><TableHead className="min-w-52">Loja</TableHead><TableHead className="min-w-52">Cargo</TableHead><TableHead>Matrícula</TableHead><TableHead>CPF</TableHead><TableHead>Status</TableHead></TableRow></TableHeader><TableBody>{rows.map((row) => {
             const rowStatus = status(row);
-            return <TableRow key={row.id}><TableCell>{row.rowNumber}</TableCell><TableCell><Input value={row.fullName} onChange={(event) => updateRow(row.id, { fullName: event.target.value })} /></TableCell><TableCell><Select value={row.storeId} onValueChange={(value) => updateRow(row.id, { storeId: value })}><SelectTrigger><SelectValue placeholder={row.store || "Selecionar loja"} /></SelectTrigger><SelectContent>{stores.map((store) => <SelectItem key={store.id} value={store.id}>{store.name}</SelectItem>)}</SelectContent></Select></TableCell><TableCell><Select value={row.positionId} onValueChange={(value) => updateRow(row.id, { positionId: value })}><SelectTrigger><SelectValue placeholder={row.position || "Selecionar cargo"} /></SelectTrigger><SelectContent>{positions.filter((position) => position.active !== false).map((position) => <SelectItem key={position.id} value={position.id}>{position.name}</SelectItem>)}</SelectContent></Select></TableCell><TableCell><Input value={row.registration} onChange={(event) => updateRow(row.id, { registration: event.target.value })} /></TableCell><TableCell><Input value={row.cpf} onChange={(event) => updateRow(row.id, { cpf: event.target.value.replace(/\D/g, "") })} /></TableCell><TableCell><Badge variant={rowStatus === "Pronto" ? "secondary" : rowStatus === "Já cadastrado" ? "outline" : "destructive"}>{rowStatus}</Badge></TableCell></TableRow>;
+            return <TableRow key={row.id}><TableCell>{row.rowNumber}</TableCell><TableCell><Input value={row.fullName} onChange={(event) => updateRow(row.id, { fullName: event.target.value })} /></TableCell><TableCell><Select value={row.storeId} onValueChange={(value) => updateRow(row.id, { storeId: value })}><SelectTrigger><SelectValue placeholder={row.store || "Selecionar loja"} /></SelectTrigger><SelectContent>{stores.map((store) => <SelectItem key={store.id} value={store.id}>{store.name}</SelectItem>)}</SelectContent></Select></TableCell><TableCell><Select value={row.positionId} onValueChange={(value) => updateRow(row.id, { positionId: value })}><SelectTrigger><SelectValue placeholder={row.position || "Selecionar cargo"} /></SelectTrigger><SelectContent>{positions.filter((position) => position.active !== false).map((position) => <SelectItem key={position.id} value={position.id}>{position.name}</SelectItem>)}</SelectContent></Select></TableCell><TableCell><Input value={row.registration} onChange={(event) => updateRow(row.id, { registration: event.target.value })} /></TableCell><TableCell><Input value={row.cpf} onChange={(event) => updateRow(row.id, { cpf: event.target.value.replace(/\D/g, "") })} /></TableCell><TableCell><Badge variant={rowStatus === "Pronto" ? "secondary" : rowStatus === "Atualizar cadastro" ? "outline" : "destructive"}>{rowStatus}</Badge></TableCell></TableRow>;
           })}</TableBody></Table></div>
-          <div className="flex items-center justify-between gap-3 border-t pt-4"><p className="text-xs text-muted-foreground">Duplicados não serão criados. Corrija todos os registros pendentes para continuar.</p><Button disabled={saving || unresolved > 0 || validRows.length === 0} onClick={save}><FileSpreadsheet className="size-4" />{saving ? "Salvando…" : `Salvar ${validRows.length} colaborador(es)`}</Button></div>
+          <div className="flex items-center justify-between gap-3 border-t pt-4"><p className="text-xs text-muted-foreground">Cadastros existentes serão atualizados sem duplicar. Inativos e históricos serão preservados. Corrija os registros pendentes.</p><Button disabled={saving || unresolved > 0 || validRows.length === 0} onClick={save}><FileSpreadsheet className="size-4" />{saving ? "Salvando…" : `Salvar ${validRows.length} colaborador(es)`}</Button></div>
         </>}
       </div>
     </DialogContent>

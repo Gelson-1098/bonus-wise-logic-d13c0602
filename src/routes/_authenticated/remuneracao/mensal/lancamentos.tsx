@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { createFileRoute } from "@tanstack/react-router";
+import { employeeVisibleForFilling } from "@/lib/employee-visibility";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import { toast } from "sonner";
@@ -141,17 +142,17 @@ function LancamentoPage() {
   const editable = !!status && EDITABLE.includes(status);
 
   const entriesQuery = useQuery({
-    queryKey: ["entries", periodId],
+    queryKey: ["entries", periodId, status],
     enabled: !!periodId,
     queryFn: async () => {
       const { data, error } = await supabase
         .from("employee_period_entries")
         .select(
-          "id,calculated_value,approved_value,result_status,no_bonus,no_bonus_reason,notes,position_id,base_value,calc_snapshot,employees(full_name)",
+          "id,calculated_value,approved_value,result_status,no_bonus,no_bonus_reason,notes,position_id,base_value,calc_snapshot,employees(full_name,active)",
         )
         .eq("period_id", periodId!);
       if (error) throw new Error(error.message);
-      return data;
+      return (data ?? []).filter((entry) => employeeVisibleForFilling(entry.employees?.active, status));
     },
   });
 

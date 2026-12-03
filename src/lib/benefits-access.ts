@@ -1,4 +1,4 @@
-import { resolveStore } from "@/lib/store-registry";
+import { findDbStore, normalizeKey, resolveStore } from "@/lib/store-registry";
 import type { BenefitEntry } from "@/lib/benefits-types";
 
 function storeIdentity(name: string) {
@@ -6,6 +6,16 @@ function storeIdentity(name: string) {
   return result.status === "ok" && result.store
     ? result.store.code
     : name.normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim().toLowerCase();
+}
+
+/** Internal selectors carry registered names; external ambiguous imports remain strict. */
+export function findBenefitStore<T extends { id: string; name: string; code: string | null }>(name: string, stores: T[]): T | null {
+  const exact = stores.filter((store) => normalizeKey(store.name) === normalizeKey(name) ||
+    (store.code && normalizeKey(store.code) === normalizeKey(name)));
+  if (exact.length === 1) return exact[0] ?? null;
+  if (exact.length > 1) return null;
+  const resolved = resolveStore({ name });
+  return resolved.status === "ok" && resolved.store ? findDbStore(resolved.store, stores) : null;
 }
 
 export function belongsToBenefitStore(entryName: string, storeName: string) {

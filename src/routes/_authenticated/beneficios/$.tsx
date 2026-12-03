@@ -304,8 +304,14 @@ function BeneficiosPage() {
   const employeesQuery = useQuery({
     queryKey: ["benefit-employees", year, month, selectedStore],
     enabled: !!access && availableStores.includes(selectedStore),
+    staleTime: 0,
+    refetchOnMount: "always",
     queryFn: () => fetchEmployees({ data: { year, month, storeName: selectedStore, search: "" } }),
   });
+
+  useEffect(() => {
+    if (editingEntry) void employeesQuery.refetch();
+  }, [editingEntry?.id]);
 
   const visibleStores = useMemo(
     () => ALL_SYSTEM_STORES.filter((s) => availableStores.includes(s.name)),
@@ -1267,6 +1273,9 @@ function BeneficiosPage() {
             isMaster={isMaster}
             parameters={parameters}
             employees={employeesQuery.data ?? []}
+            employeesLoading={employeesQuery.isFetching}
+            employeesError={employeesQuery.error instanceof Error ? employeesQuery.error.message : ""}
+            onRetryEmployees={() => void employeesQuery.refetch()}
             onClose={() => setEditingEntry(null)}
             onSave={(updated) => saveEntryMutation.mutate(updated)}
             isSaving={saveEntryMutation.isPending}
@@ -1358,6 +1367,9 @@ function CollaboratorEditDialog({
   isMaster,
   parameters,
   employees,
+  employeesLoading,
+  employeesError,
+  onRetryEmployees,
   onClose,
   onSave,
   isSaving,
@@ -1367,6 +1379,9 @@ function CollaboratorEditDialog({
   isMaster: boolean;
   parameters: BenefitParameter[];
   employees: Array<{ id: string; fullName: string; registration: string | null; positionId: string | null; positionName: string; alreadyLinked: boolean }>;
+  employeesLoading: boolean;
+  employeesError: string;
+  onRetryEmployees: () => void;
   onClose: () => void;
   onSave: (entry: any) => void;
   isSaving: boolean;
@@ -1453,10 +1468,12 @@ function CollaboratorEditDialog({
           {/* Nome do Colaborador */}
           <div className="space-y-1.5">
             <Label className="text-xs font-semibold">Funcionário *</Label>
-            <Select value={employeeId} onValueChange={setEmployeeId} disabled={!isNew && !!entry.employeeId}>
-              <SelectTrigger className="h-9 text-xs"><SelectValue placeholder={entry.collaborator || "Selecione no cadastro oficial"} /></SelectTrigger>
+            <Select value={employeeId} onValueChange={setEmployeeId} disabled={employeesLoading || !!employeesError || (!isNew && !!entry.employeeId)}>
+              <SelectTrigger className="h-9 text-xs"><SelectValue placeholder={employeesLoading ? "Carregando colaboradores…" : entry.collaborator || "Selecione no cadastro oficial"} /></SelectTrigger>
               <SelectContent>{employees.map((employee) => <SelectItem key={employee.id} value={employee.id} disabled={employee.alreadyLinked && employee.id !== entry.employeeId}>{employee.fullName}{employee.registration ? ` · ${employee.registration}` : ""} · {employee.positionName}</SelectItem>)}</SelectContent>
             </Select>
+            {employeesError && <div role="alert" className="text-destructive">{employeesError}<Button variant="outline" size="sm" onClick={onRetryEmployees}>Tentar novamente</Button></div>}
+            {!employeesLoading && !employeesError && employees.length === 0 && <p className="text-muted-foreground">Nenhum colaborador ativo cadastrado nesta loja.</p>}
           </div>
 
           {/* Dias e Folgas */}
@@ -1622,7 +1639,7 @@ function CollaboratorEditDialog({
           <Button variant="outline" size="sm" onClick={onClose}>
             Cancelar
           </Button>
-          <Button size="sm" onClick={handleSave} disabled={isSaving} className="font-bold">
+          <Button size="sm" onClick={handleSave} disabled={isSaving || employeesLoading || !!employeesError || (isNew && !employeeId)} className="font-bold">
             {isSaving ? "Salvando..." : "Salvar Lançamento"}
           </Button>
         </DialogFooter>

@@ -4,6 +4,7 @@ import { z } from "zod";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import type { Database } from "@/integrations/supabase/types";
 import { calculateBonus, type EngineCriterion, type EngineResult } from "@/lib/bonus-engine";
+import { employeeVisibleForFilling } from "./employee-visibility";
 
 const resultSchema = z.object({
   criterion_id: z.string().uuid(),
@@ -34,7 +35,7 @@ export const saveEntryCalculation = createServerFn({ method: "POST" })
     const { data: entry, error: entryErr } = await supabase
       .from("employee_period_entries")
       .select(
-        "id, period_id, employee_id, store_id, position_id, employees(full_name), bonus_periods(id,status,month,year,version_id,store_id)",
+        "id, period_id, employee_id, store_id, position_id, employees(full_name,active), bonus_periods(id,status,month,year,version_id,store_id)",
       )
       .eq("id", data.entry_id)
       .maybeSingle();
@@ -50,6 +51,9 @@ export const saveEntryCalculation = createServerFn({ method: "POST" })
     };
     if (!EDITABLE.includes(period.status))
       throw new Error("Período fechado ou aprovado — não é possível alterar o lançamento.");
+    if (!employeeVisibleForFilling(entry.employees?.active, period.status)) {
+      throw new Error("Colaborador desativado — não é necessário preencher este lançamento.");
+    }
 
     // Regras de bônus e valores-base são confidenciais: lidos no servidor após validar o acesso.
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
@@ -205,10 +209,12 @@ export const transitionPeriod = createServerFn({ method: "POST" })
     const patch: PeriodPatch = {};
     switch (data.action) {
       case "enviar": {
-        const { data: entries } = await supabase
+        const { data: storedEntries, error: entriesError } = await supabase
           .from("employee_period_entries")
-          .select("id, result_status, no_bonus, no_bonus_reason")
+          .select("id, result_status, no_bonus, no_bonus_reason,employees(active)")
           .eq("period_id", period.id);
+        if (entriesError) throw new Error(entriesError.message);
+        const entries = (storedEntries ?? []).filter((entry) => employeeVisibleForFilling(entry.employees?.active, period.status));
         const pending = (entries ?? []).filter((e) => e.result_status === "pendente");
         const missingReason = (entries ?? []).filter((e) => e.no_bonus && !e.no_bonus_reason?.trim());
         if ((entries ?? []).length === 0) throw new Error("Nenhum funcionário lançado neste período.");
