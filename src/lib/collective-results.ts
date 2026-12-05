@@ -31,24 +31,64 @@ export function isCollectiveCriterion(criterion: CollectiveCriterion) {
   );
 }
 
-/** Os cadastros atuais usam > e < com o significado de "a partir de" e "até". */
+export function collectiveStoredValue(
+  criterion: Pick<CollectiveCriterion, "metric_type" | "target_value">,
+  resultValue: number | null,
+) {
+  if (
+    resultValue !== null &&
+    criterion.metric_type === "percentual" &&
+    criterion.target_value !== null &&
+    Math.abs(Number(criterion.target_value)) <= 1 &&
+    Math.abs(resultValue) > 1
+  ) {
+    return resultValue / 100;
+  }
+  return resultValue;
+}
+
+export function collectiveDisplayValue(
+  criterion: Pick<CollectiveCriterion, "metric_type" | "target_value">,
+  resultValue: number | null,
+) {
+  if (
+    resultValue !== null &&
+    criterion.metric_type === "percentual" &&
+    criterion.target_value !== null &&
+    Math.abs(Number(criterion.target_value)) <= 1 &&
+    Math.abs(resultValue) <= 1
+  ) {
+    return resultValue * 100;
+  }
+  return resultValue;
+}
+
+/** Respeita o texto explícito da meta (≥/≤) e, sem ele, o comparador cadastrado. */
 export function collectiveResultStatus(
-  criterion: Pick<CollectiveCriterion, "comparator" | "target_value">,
+  criterion: Pick<CollectiveCriterion, "comparator" | "target_value" | "metric_type"> & { target_text?: string | null },
   resultValue: number | null,
 ): CriterionStatus {
-  if (resultValue === null || !Number.isFinite(resultValue) || criterion.target_value === null) {
+  const storedValue = collectiveStoredValue(criterion, resultValue);
+  if (storedValue === null || !Number.isFinite(storedValue) || criterion.target_value === null) {
     return "nao_aplicavel";
   }
   const target = Number(criterion.target_value);
-  switch (criterion.comparator) {
+  const comparator = criterion.target_text?.includes("≥")
+    ? ">="
+    : criterion.target_text?.includes("≤")
+      ? "<="
+      : criterion.comparator;
+  switch (comparator) {
     case ">":
+      return storedValue > target ? "atingiu" : "nao_atingiu";
     case ">=":
-      return resultValue >= target ? "atingiu" : "nao_atingiu";
+      return storedValue >= target ? "atingiu" : "nao_atingiu";
     case "<":
+      return storedValue < target ? "atingiu" : "nao_atingiu";
     case "<=":
-      return resultValue <= target ? "atingiu" : "nao_atingiu";
+      return storedValue <= target ? "atingiu" : "nao_atingiu";
     case "=":
-      return resultValue === target ? "atingiu" : "nao_atingiu";
+      return storedValue === target ? "atingiu" : "nao_atingiu";
     default:
       return "nao_aplicavel";
   }
