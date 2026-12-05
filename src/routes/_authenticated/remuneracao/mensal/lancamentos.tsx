@@ -9,8 +9,10 @@ import { buildPaymentWhatsApp, copyPaymentText } from "@/lib/payment-whatsapp";
 import { supabase } from "@/integrations/supabase/client";
 import {
   addEmployeeToPeriod,
+  getCollectiveResults,
   listAvailableEmployeesForPeriod,
   openPeriod,
+  saveCollectiveResults,
   saveEntryCalculation,
   transitionPeriod,
 } from "@/lib/bonus.functions";
@@ -47,6 +49,7 @@ import {
 } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import type { CriterionStatus } from "@/lib/bonus-engine";
+import { collectiveResultStatus } from "@/lib/collective-results";
 
 export const Route = createFileRoute("/_authenticated/remuneracao/mensal/lancamentos")({
   head: () => ({
@@ -336,6 +339,11 @@ function LancamentoPage() {
             }}
           />
 
+          <CollectiveResultsCard
+            periodId={periodId}
+            editable={editable}
+            configured={!!version}
+          />
 
           <Card>
             <CardHeader className="flex-row flex-wrap items-center justify-between gap-2">
@@ -561,6 +569,148 @@ function AddEmployeeDialog({
         </DialogFooter>
       </DialogContent>
     </Dialog>
+  );
+}
+
+type CollectiveCriterionResult = {
+  key: string;
+  name: string;
+  category: string | null;
+  target_text: string | null;
+  target_value: number | null;
+  comparator: string | null;
+  unit: string | null;
+  result_value: number | null;
+  mixed: boolean;
+};
+
+function CollectiveResultsCard({
+  periodId,
+  editable,
+  configured,
+}: {
+  periodId: string;
+  editable: boolean;
+  configured: boolean;
+}) {
+  const qc = useQueryClient();
+  const fetchResults = useServerFn(getCollectiveResults);
+  const saveResults = useServerFn(saveCollectiveResults);
+  const [values, setValues] = useState<Record<string, number | null>>({});
+  const [dirty, setDirty] = useState<Set<string>>(new Set());
+
+  const resultsQuery = useQuery({
+    queryKey: ["collective-results", periodId],
+    enabled: configured,
+    queryFn: () => fetchResults({ data: { period_id: periodId } }),
+  });
+  const criteria = (resultsQuery.data?.criteria ?? []) as CollectiveCriterionResult[];
+
+  useEffect(() => {
+    if (!resultsQuery.data) return;
+    setValues(Object.fromEntries(criteria.map((criterion) => [criterion.key, criterion.result_value])));
+    setDirty(new Set());
+  }, [resultsQuery.data]);
+
+  const mutation = useMutation({
+    mutationFn: async () => {
+      const results = Array.from(dirty, (key) => ({ key, result_value: values[key] ?? null }));
+      if (results.length === 0) throw new Error("Altere ao menos um resultado coletivo.");
+      return saveResults({ data: { period_id: periodId, results } });
+    },
+    onSuccess: async (result) => {
+      await Promise.all([
+        qc.invalidateQueries({ queryKey: ["collective-results", periodId] }),
+        qc.invalidateQueries({ queryKey: ["entries", periodId] }),
+        qc.invalidateQueries({ queryKey: ["entry-detail"] }),
+      ]);
+      setDirty(new Set());
+      toast.success("Resultados coletivos aplicados", {
+        description: `${result.updated_indicators} indicador(es) atualizado(s) para ${result.updated_entries} colaborador(es), com o bônus recalculado.`,
+      });
+    },
+    onError: (error: Error) => toast.error("Não foi possível aplicar os resultados", { description: error.message }),
+  });
+
+  return (
+    <Card>
+      <CardHeader className="space-y-1">
+        <CardTitle className="text-base">Central de resultados coletivos</CardTitle>
+        <p className="text-sm text-muted-foreground">
+          Lance uma vez para toda a loja. Faltas, atrasos, presenteísmo e demais critérios eliminatórios continuam individuais.
+        </p>
+      </CardHeader>
+      <CardContent className="space-y-4">
+        {!configured ? (
+          <p className="text-sm text-muted-foreground">Vincule uma regra válida ao período para lançar os resultados coletivos.</p>
+        ) : resultsQuery.isLoading ? (
+          <p className="text-sm text-muted-foreground">Carregando indicadores coletivos…</p>
+        ) : resultsQuery.isError ? (
+          <Alert variant="destructive">
+            <AlertTriangle className="size-4" />
+            <AlertTitle>Não foi possível carregar os resultados coletivos</AlertTitle>
+            <AlertDescription>{resultsQuery.error instanceof Error ? resultsQuery.error.message : "Tente novamente."}</AlertDescription>
+          </Alert>
+        ) : criteria.length === 0 ? (
+          <p className="text-sm text-muted-foreground">Nenhum indicador coletivo com meta numérica configurado para este período.</p>
+        ) : (
+          <>
+            <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+              {criteria.map((criterion) => {
+                const value = values[criterion.key] ?? null;
+                const status = collectiveResultStatus(criterion, value);
+                return (
+                  <div key={criterion.key} className="space-y-2 rounded-lg border bg-muted/20 p-3">
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        <Label htmlFor={`collective-${criterion.key}`} className="font-medium">{criterion.name}</Label>
+                        <p className="text-xs text-muted-foreground">
+                          {criterion.target_text ?? `${criterion.comparator ?? ""} ${criterion.target_value ?? "—"}${criterion.unit ?? ""}`}
+                        </p>
+                      </div>
+                      {dirty.has(criterion.key) && (
+                        <Badge variant="outline" className="shrink-0 text-[10px]">Alterado</Badge>
+                      )}
+                    </div>
+                    <Input
+                      id={`collective-${criterion.key}`}
+                      type="number"
+                      step="0.01"
+                      inputMode="decimal"
+                      disabled={!editable || mutation.isPending}
+                      placeholder={criterion.mixed ? "Valores individuais diferentes" : "Resultado da loja"}
+                      value={value ?? ""}
+                      onChange={(event) => {
+                        const nextValue = event.target.value === "" ? null : Number(event.target.value);
+                        setValues((current) => ({ ...current, [criterion.key]: nextValue }));
+                        setDirty((current) => new Set(current).add(criterion.key));
+                      }}
+                    />
+                    <p className={cn(
+                      "text-xs font-medium",
+                      status === "atingiu" && "text-emerald-700 dark:text-emerald-400",
+                      status === "nao_atingiu" && "text-destructive",
+                    )}>
+                      {status === "nao_aplicavel" ? "Não lançado" : status === "atingiu" ? "Atingiu a meta" : "Não atingiu a meta"}
+                    </p>
+                  </div>
+                );
+              })}
+            </div>
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <p className="text-xs text-muted-foreground">
+                Aplicação para {resultsQuery.data?.employee_count ?? 0} colaborador(es) ativo(s) vinculado(s) a este período.
+              </p>
+              {editable && (
+                <Button size="sm" onClick={() => mutation.mutate()} disabled={dirty.size === 0 || mutation.isPending}>
+                  {mutation.isPending ? "Aplicando e recalculando…" : "Salvar e aplicar a todos"}
+                </Button>
+              )}
+            </div>
+          </>
+        )}
+      </CardContent>
+    </Card>
   );
 }
 

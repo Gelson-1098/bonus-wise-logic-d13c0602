@@ -1,5 +1,11 @@
 # Roadmap
 
+## Central de resultados coletivos por loja
+- [ ] Reutilizar o período, os critérios e o motor de bônus existentes
+- [ ] Lançar e alterar uma vez por loja/mês, replicando a todos os colaboradores ativos vinculados
+- [ ] Preservar faltas, atrasos, presenteísmo e demais lançamentos individuais
+- [ ] Validar cálculo, persistência, duplicidade, permissões e isolamento entre lojas/períodos
+
 ## Base compartilhada de colaboradores
 - [ ] Garantir cadastro/desativação Gerente por loja e ocultar inativos do preenchimento aberto de bônus e benefícios, preservando históricos fechados
 - [ ] Corrigir identificação de Jabaquara e listas de colaboradores por loja

@@ -5,6 +5,14 @@ import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import type { Database } from "@/integrations/supabase/types";
 import { calculateBonus, type EngineCriterion, type EngineResult } from "@/lib/bonus-engine";
 import { employeeVisibleForFilling } from "./employee-visibility";
+import {
+  collectiveCriterionKey,
+  collectiveResultStatus,
+  isCollectiveCriterion,
+  mergeCollectiveResults,
+  type CollectiveCriterion,
+  type CollectiveResultInput,
+} from "./collective-results";
 
 const resultSchema = z.object({
   criterion_id: z.string().uuid(),
@@ -292,16 +300,17 @@ const addEmployeeSchema = periodScopeSchema.extend({
 async function requireEditablePeriod(
   supabase: SupabaseClient<Database>,
   periodId: string,
+  action = "adicionar colaboradores",
 ) {
   const { data: period, error } = await supabase
     .from("bonus_periods")
-    .select("id,store_id,month,year,status")
+    .select("id,store_id,month,year,status,version_id")
     .eq("id", periodId)
     .maybeSingle();
   if (error) throw new Error(error.message);
   if (!period) throw new Error("Período não encontrado ou sem permissão de acesso.");
   if (!ENTRY_LINK_EDITABLE.includes(period.status)) {
-    throw new Error("Este período não permite adicionar colaboradores.");
+    throw new Error(`Este período não permite ${action}.`);
   }
   const { data: canAccess, error: accessError } = await supabase.rpc("can_access_store", {
     _store_id: period.store_id,
@@ -386,6 +395,250 @@ export const addEmployeeToPeriod = createServerFn({ method: "POST" })
     if (auditError) throw new Error(auditError.message);
 
     return { ok: true, entry_id: entry.id, employee_name: employee.full_name };
+  });
+
+const collectiveSaveSchema = periodScopeSchema.extend({
+  results: z.array(z.object({
+    key: z.string().min(1).max(160),
+    result_value: z.number().finite().nullable(),
+  })).min(1).max(100),
+});
+
+type CollectiveCriterionRow = CollectiveCriterion & EngineCriterion & {
+  category: string | null;
+  metric_type: string;
+  comparator: string | null;
+  target_value: number | null;
+  target_text: string | null;
+  unit: string | null;
+  position_id: string | null;
+  sort_order: number;
+};
+
+const COLLECTIVE_CRITERION_COLUMNS = "id,code,name,category,weight_pct,value_brl,is_eliminatory,eliminatory_action,target_text,active,metric_type,comparator,target_value,unit,position_id,sort_order";
+
+/** Indicadores coletivos e valores já lançados na loja/competência autorizada. */
+export const getCollectiveResults = createServerFn({ method: "GET" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((input) => periodScopeSchema.parse(input))
+  .handler(async ({ data, context }) => {
+    const { data: period, error: periodError } = await context.supabase
+      .from("bonus_periods")
+      .select("id,store_id,month,year,status,version_id")
+      .eq("id", data.period_id)
+      .maybeSingle();
+    if (periodError) throw new Error(periodError.message);
+    if (!period) throw new Error("Período não encontrado ou sem permissão de acesso.");
+
+    const { data: storedEntries, error: entriesError } = await context.supabase
+      .from("employee_period_entries")
+      .select("id,position_id,employees(active)")
+      .eq("period_id", period.id);
+    if (entriesError) throw new Error(entriesError.message);
+    const entries = (storedEntries ?? []).filter((entry) =>
+      employeeVisibleForFilling(entry.employees?.active, period.status),
+    );
+    if (!period.version_id || entries.length === 0) return { criteria: [], employee_count: entries.length };
+
+    const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+    const { data: criteriaRows, error: criteriaError } = await supabaseAdmin
+      .from("bonus_criteria")
+      .select(COLLECTIVE_CRITERION_COLUMNS)
+      .eq("version_id", period.version_id)
+      .eq("active", true)
+      .order("sort_order");
+    if (criteriaError) throw new Error(criteriaError.message);
+
+    const criteria = ((criteriaRows ?? []) as unknown as CollectiveCriterionRow[]).filter(isCollectiveCriterion);
+    const entryIds = entries.map((entry) => entry.id);
+    const { data: storedResults, error: resultsError } = await context.supabase
+      .from("employee_criterion_results")
+      .select("entry_id,criterion_id,result_value")
+      .in("entry_id", entryIds);
+    if (resultsError) throw new Error(resultsError.message);
+
+    const groups = new Map<string, CollectiveCriterionRow[]>();
+    for (const criterion of criteria) {
+      const key = collectiveCriterionKey(criterion);
+      groups.set(key, [...(groups.get(key) ?? []), criterion]);
+    }
+
+    return {
+      employee_count: entries.length,
+      criteria: Array.from(groups, ([key, group]) => {
+        const criterionIds = new Set(group.map((criterion) => criterion.id));
+        const values = Array.from(new Set(
+          (storedResults ?? [])
+            .filter((result) => criterionIds.has(result.criterion_id) && result.result_value !== null)
+            .map((result) => Number(result.result_value)),
+        ));
+        const first = group[0]!;
+        return {
+          key,
+          name: first.name,
+          category: first.category,
+          target_text: first.target_text,
+          target_value: first.target_value,
+          comparator: first.comparator,
+          unit: first.unit,
+          result_value: values.length === 1 ? values[0]! : null,
+          mixed: values.length > 1,
+        };
+      }),
+    };
+  });
+
+/** Aplica os valores coletivos e recalcula todos os lançamentos ativos com o motor oficial. */
+export const saveCollectiveResults = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((input) => collectiveSaveSchema.parse(input))
+  .handler(async ({ data, context }) => {
+    const period = await requireEditablePeriod(context.supabase, data.period_id, "alterar resultados coletivos");
+    const { data: storedEntries, error: entriesError } = await context.supabase
+      .from("employee_period_entries")
+      .select("id,period_id,employee_id,store_id,position_id,no_bonus,no_bonus_reason,notes,employees(active)")
+      .eq("period_id", period.id);
+    if (entriesError) throw new Error(entriesError.message);
+    const entries = (storedEntries ?? []).filter((entry) =>
+      employeeVisibleForFilling(entry.employees?.active, period.status),
+    );
+    if (entries.length === 0) throw new Error("Nenhum colaborador ativo vinculado a este período.");
+
+    const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+    const version = await resolveVersion(
+      supabaseAdmin,
+      period.version_id,
+      period.year,
+      period.month,
+      period.store_id,
+    );
+    if (!version) throw new Error(RULE_NOT_CONFIGURED);
+
+    const { data: criteriaRows, error: criteriaError } = await supabaseAdmin
+      .from("bonus_criteria")
+      .select(COLLECTIVE_CRITERION_COLUMNS)
+      .eq("version_id", version.id)
+      .eq("active", true)
+      .order("sort_order");
+    if (criteriaError) throw new Error(criteriaError.message);
+    const allCriteria = (criteriaRows ?? []) as unknown as CollectiveCriterionRow[];
+    const inputMap = new Map(data.results.map((result) => [result.key, result.result_value]));
+    const hasApplicableInput = allCriteria.some((criterion) =>
+      isCollectiveCriterion(criterion) && inputMap.has(collectiveCriterionKey(criterion)),
+    );
+    if (!hasApplicableInput) throw new Error("Nenhum indicador coletivo válido foi informado.");
+
+    const positionIds = Array.from(new Set(entries.map((entry) => entry.position_id).filter((id): id is string => !!id)));
+    const { data: positions, error: positionsError } = positionIds.length > 0
+      ? await supabaseAdmin.from("positions").select("id,base_value").in("id", positionIds)
+      : { data: [], error: null };
+    if (positionsError) throw new Error(positionsError.message);
+    const baseByPosition = new Map((positions ?? []).map((position) => [position.id, position.base_value]));
+
+    const [{ data: target, error: targetError }, { data: goal, error: goalError }] = await Promise.all([
+      context.supabase.from("store_targets").select("target_calculated,target_adjusted,revenue_actual").eq("period_id", period.id).maybeSingle(),
+      context.supabase.from("store_goals").select("meta_faturamento").eq("store_id", period.store_id).eq("year", period.year).eq("month", period.month).maybeSingle(),
+    ]);
+    if (targetError) throw new Error(targetError.message);
+    if (goalError) throw new Error(goalError.message);
+    const metaValue = target?.target_adjusted ?? goal?.meta_faturamento ?? target?.target_calculated ?? null;
+
+    const entryIds = entries.map((entry) => entry.id);
+    const { data: storedResults, error: resultsError } = await context.supabase
+      .from("employee_criterion_results")
+      .select("entry_id,criterion_id,status,result_value,note")
+      .in("entry_id", entryIds);
+    if (resultsError) throw new Error(resultsError.message);
+    const resultsByEntry = new Map<string, typeof storedResults>();
+    for (const result of storedResults ?? []) {
+      resultsByEntry.set(result.entry_id, [...(resultsByEntry.get(result.entry_id) ?? []), result]);
+    }
+
+    const calculatedAt = new Date().toISOString();
+    for (const entry of entries) {
+      const entryCriteria = allCriteria.filter((criterion) => criterion.position_id === entry.position_id);
+      const existingResults = resultsByEntry.get(entry.id) ?? [];
+      const results = mergeCollectiveResults(
+        entryCriteria,
+        existingResults as EngineResult[],
+        data.results as CollectiveResultInput[],
+      );
+      const base = entry.position_id ? baseByPosition.get(entry.position_id) ?? null : null;
+      const output = calculateBonus({
+        baseValue: base === null ? null : Number(base),
+        minTriggerPct: Number(version.min_trigger_pct),
+        alertPct: Number(version.alert_pct),
+        targetPct: Number(version.target_pct),
+        target: metaValue === null ? null : Number(metaValue),
+        revenue: target?.revenue_actual === null || target?.revenue_actual === undefined ? null : Number(target.revenue_actual),
+        criteria: entryCriteria,
+        results,
+        noBonus: entry.no_bonus,
+        noBonusReason: entry.no_bonus_reason,
+        versionName: version.name,
+      });
+
+      const changedCriteria = entryCriteria.filter((criterion) =>
+        isCollectiveCriterion(criterion) && inputMap.has(collectiveCriterionKey(criterion)),
+      );
+      const rows = changedCriteria.map((criterion) => {
+        const result = results.find((item) => item.criterion_id === criterion.id)!;
+        return {
+          entry_id: entry.id,
+          criterion_id: criterion.id,
+          status: result.status,
+          result_value: result.result_value ?? null,
+          note: existingResults.find((item) => item.criterion_id === criterion.id)?.note ?? null,
+          value_awarded: output.lines.find((line) => line.criterion_id === criterion.id)?.awarded ?? 0,
+        };
+      });
+      if (rows.length > 0) {
+        const { error } = await supabaseAdmin
+          .from("employee_criterion_results")
+          .upsert(rows, { onConflict: "entry_id,criterion_id" });
+        if (error) throw new Error(error.message);
+      }
+
+      const snapshot = {
+        version: { id: version.id, name: version.name, min_trigger_pct: version.min_trigger_pct },
+        period: { month: period.month, year: period.year },
+        target: metaValue,
+        revenue: target?.revenue_actual ?? null,
+        base_value: base,
+        output,
+        computed_by: context.userId,
+      };
+      const { error: updateError } = await supabaseAdmin
+        .from("employee_period_entries")
+        .update({
+          base_value: base,
+          calculated_value: output.total,
+          result_status: output.status,
+          calc_snapshot: snapshot,
+          calculated_at: calculatedAt,
+          calculated_by: context.userId,
+        })
+        .eq("id", entry.id);
+      if (updateError) throw new Error(updateError.message);
+    }
+
+    if (period.status === "aberto") {
+      const { error } = await context.supabase.from("bonus_periods").update({ status: "em_preenchimento" }).eq("id", period.id);
+      if (error) throw new Error(error.message);
+    }
+    const { error: auditError } = await context.supabase.from("audit_logs").insert({
+      user_id: context.userId,
+      action: "resultados_coletivos_aplicados",
+      entity: "bonus_periods",
+      entity_id: period.id,
+      store_id: period.store_id,
+      period_id: period.id,
+      new_value: JSON.stringify(data.results),
+      description: `${data.results.length} indicador(es) coletivo(s) aplicado(s) a ${entries.length} colaborador(es).`,
+    });
+    if (auditError) throw new Error(auditError.message);
+
+    return { ok: true, updated_entries: entries.length, updated_indicators: data.results.length };
   });
 
 /** Abre o período da loja e gera os lançamentos dos funcionários ativos. */
