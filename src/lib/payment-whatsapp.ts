@@ -56,6 +56,38 @@ export function paymentAmounts(entry: PaymentEntry, context: PaymentContext) {
   return { presentism: presentism / 100, goal: (total - presentism) / 100, total: total / 100 };
 }
 
+const conformityNames = (name: string) => /conformidade|conduta|presenteismo/.test(name);
+type Line = { name: string; status: string; awarded: number; eliminatory: boolean };
+function snapshotLines(entry: PaymentEntry): Line[] | null {
+  const output = record(record(entry.calc_snapshot)?.["output"]);
+  if (!output || !Array.isArray(output["lines"])) return null;
+  return output["lines"].map(record).filter((l): l is Record<string, unknown> => !!l).map((l) => ({
+    name: typeof l["name"] === "string" ? l["name"] : "Critério",
+    status: typeof l["status"] === "string" ? l["status"] : "",
+    awarded: (cents(l["awarded"]) ?? 0) / 100,
+    eliminatory: l["is_eliminatory"] === true,
+  }));
+}
+
+/** Builds one collaborator block: Conformidade e Conduta apart from the other criteria, official totals only. */
+export function paymentCollaboratorBlock(entry: PaymentEntry) {
+  const lines = snapshotLines(entry);
+  const totalCents = cents(entry.approved_value ?? entry.calculated_value) ?? 0;
+  const conformity = lines?.find((l) => !l.eliminatory && conformityNames(normalized(l.name)));
+  const others = (lines ?? []).filter((l) => !l.eliminatory && l !== conformity);
+  const eliminatoryHit = (lines ?? []).some((l) => l.eliminatory && l.status === "nao_atingiu");
+  const eliminated = totalCents === 0 && (entry.no_bonus === true || ["eliminado", "sem_bonus"].includes(entry.result_status ?? "") ||
+    eliminatoryHit || (conformity ? conformity.status !== "atingiu" : true));
+  const conformityOk = conformity ? conformity.status === "atingiu" && !eliminatoryHit && !eliminated : !eliminated && !eliminatoryHit;
+  const out = [`*${entry.name.toUpperCase()}*`, `Cargo: ${entry.position}`, "", "*CONFORMIDADE E CONDUTA*", `• Resultado: ${conformityOk ? "SIM" : "NÃO"}`];
+  if (conformity && conformityOk) out.push(`• Valor: ${brl(conformity.awarded)}`);
+  out.push("", "*DEMAIS CRITÉRIOS*");
+  if (eliminated || !others.length) out.push("• Resultado dos demais indicadores conforme composição individual.");
+  else for (const l of others) out.push(`• ${l.name}: ${l.status === "atingiu" ? "Atingiu" : "Não atingiu"} — ${brl(l.status === "atingiu" ? l.awarded : 0)}`);
+  out.push("", `*TOTAL DO BÔNUS: ${brl(eliminated ? 0 : totalCents / 100)}*`, "", eliminated ? "🔴 *ELIMINADO*" : "🟢 *BONIFICAÇÃO CALCULADA*");
+  return { text: out.join("\n"), total: eliminated ? 0 : totalCents / 100, eliminated };
+}
+
 export function buildPaymentWhatsApp(input: {
   storeName: string;
   month: number;
@@ -64,44 +96,15 @@ export function buildPaymentWhatsApp(input: {
   entries: PaymentEntry[];
   generatedAt: Date;
 }) {
-  const released: string[] = [];
-  const pending: string[] = [];
-  let presentism = 0;
-  let goalCents = 0;
-  for (const entry of input.entries) {
-    const amounts = paymentAmounts(entry, { month: input.month, year: input.year, periodStatus: input.periodStatus });
-    if (!amounts) {
-      pending.push(`⚠️ *${entry.name}* — ${entry.position}: Pendente de aprovação ou conferência da composição`);
-      continue;
-    }
-    presentism += amounts.presentism;
-    goalCents += Math.round(amounts.goal * 100);
-    released.push([
-      `*COLABORADOR: ${entry.name}*`,
-      `Cargo: ${entry.position}`,
-      `• Presenteísmo: ${brl(amounts.presentism)}`,
-      `• Bônus por Meta: ${brl(amounts.goal)}`,
-      `*TOTAL A PAGAR: ${brl(amounts.total)}*`,
-    ].join("\n"));
-  }
-  const totals = { presentism, goal: goalCents / 100, total: presentism + goalCents / 100 };
-  const separator = "━━━━━━━━━━━━━━━━━━━━━━";
-  const sections = [
-    "*BONIFICAÇÃO PARA PAGAMENTO*",
-    `🏪 *Loja:* ${input.storeName}\n📅 *Competência:* ${periodLabel(input.month, input.year)}`,
-    `${separator}\n👥 *COLABORADORES (LIBERADOS PARA PAGAMENTO)*`,
-    ...released,
-  ];
-  if (pending.length) sections.push(`${separator}\n⏳ *PENDÊNCIAS (NÃO LIBERADOS PARA PAGAMENTO)*\n${pending.join("\n")}`);
-  sections.push([
-    separator,
-    "📊 *RESUMO GERAL DA LOJA*",
-    `• Total Presenteísmo: ${brl(totals.presentism)}`,
-    `• Total Meta do Mês: ${brl(totals.goal)}`,
-    `💰 *TOTAL GERAL A PAGAR: ${brl(totals.total)}*`,
-  ].join("\n"));
-  sections.push(`_Gerado pelo PRISMA em ${input.generatedAt.toLocaleString("pt-BR")}_`);
-  return { message: sections.join("\n\n"), totals, pendingCount: pending.length };
+  const separator = "━━━━━━━━━━━━━━━━━━";
+  const blocks = input.entries.map(paymentCollaboratorBlock);
+  const total = blocks.reduce((sum, b) => sum + Math.round(b.total * 100), 0) / 100;
+  const message = [
+    `*BONIFICAÇÃO — ${input.storeName.toUpperCase()}*\n*Competência: ${periodLabel(input.month, input.year)}*`,
+    ...blocks.map((b) => `${separator}\n\n${b.text}`),
+    `${separator}\n\n💰 *TOTAL GERAL DA LOJA: ${brl(total)}*`,
+  ].join("\n\n");
+  return { message, totals: { total }, eliminatedCount: blocks.filter((b) => b.eliminated).length };
 }
 
 export async function copyPaymentText(message: string) {

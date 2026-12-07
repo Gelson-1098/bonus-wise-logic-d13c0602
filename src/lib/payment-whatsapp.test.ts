@@ -79,11 +79,19 @@ test("capped or irreconcilable composition is not silently changed", () => {
 test("invalid amounts remain pending without NaN", () => {
   for (const calculated_value of ["inválido", -1, Infinity, ""]) assert.equal(paymentAmounts({ ...entry(), calculated_value }, context), null);
 });
-test("total general sums exactly official amounts without mutating records", () => {
-  const entries = [entry(), entry("Gerente Trainee", 475, 250), entry("Gerente", 570, 0), { ...entry(), result_status: "pendente" }];
+test("whatsapp separates conformity, lists all collaborators and marks eliminated", () => {
+  const conf = entry("Operador", 360, 0);
+  output(conf).output.lines.unshift({ name: "CONFORMIDADE E CONDUTA", awarded: 200, status: "atingiu", is_eliminatory: false });
+  const elim = { ...entry("Operador", 0, 0), name: "Luciano", no_bonus: true };
+  const entries = [conf, elim];
   const original = structuredClone(entries);
-  const result = buildPaymentWhatsApp({ storeName: "Loja selecionada", ...context, entries, generatedAt: new Date() });
-  assert.deepEqual(result.totals, { presentism: 450, goal: 975, total: 1425 });
-  assert.equal(result.pendingCount, 1);
+  const result = buildPaymentWhatsApp({ storeName: "Aclimação", ...context, periodStatus: "aberto", entries, generatedAt: new Date() });
+  assert.match(result.message, /\*CONFORMIDADE E CONDUTA\*\n• Resultado: SIM\n• Valor: R\$\s?200,00/);
+  assert.match(result.message, /• Indicadores: Atingiu/);
+  assert.doesNotMatch(result.message, /• CONFORMIDADE E CONDUTA:/);
+  assert.match(result.message, /\*LUCIANO\*[\s\S]*Resultado: NÃO[\s\S]*TOTAL DO BÔNUS: R\$\s?0,00[\s\S]*ELIMINADO/);
+  assert.doesNotMatch(result.message, /PENDENTE|NÃO LIBERADO|AGUARDANDO/i);
+  assert.equal(result.totals.total, 360);
+  assert.equal(result.eliminatedCount, 1);
   assert.deepEqual(entries, original);
 });
