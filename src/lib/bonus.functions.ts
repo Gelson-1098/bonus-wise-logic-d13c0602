@@ -480,6 +480,7 @@ export const getCollectiveResults = createServerFn({ method: "GET" })
           target_text: first.target_text,
           target_value: first.target_value,
           comparator: first.comparator,
+          metric_type: first.metric_type,
           unit: first.unit,
           result_value: values.length === 1 ? values[0]! : null,
           mixed: values.length > 1,

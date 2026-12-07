@@ -21,9 +21,15 @@ test("iFood 4,6 atinge a meta coletiva 4,5", () => {
   assert.equal(collectiveResultStatus(ifood, 4.6), "atingiu");
 });
 
-test("iFood igual à meta atinge e resultado abaixo não atinge", () => {
-  assert.equal(collectiveResultStatus(ifood, 4.5), "atingiu");
+test("iFood igual à meta atinge quando a regra explícita usa ≥", () => {
+  assert.equal(collectiveResultStatus({ ...ifood, target_text: "Nota ≥ 4,5" }, 4.5), "atingiu");
   assert.equal(collectiveResultStatus(ifood, 4.4), "nao_atingiu");
+});
+
+test("comparador estrito e percentuais preservam a escala da regra", () => {
+  assert.equal(collectiveResultStatus(ifood, 4.5), "nao_atingiu");
+  assert.equal(collectiveResultStatus({ ...ifood, metric_type: "percentual", target_value: 0.7 }, 70), "nao_atingiu");
+  assert.equal(collectiveResultStatus({ ...ifood, metric_type: "percentual", target_value: 0.7 }, 80), "atingiu");
 });
 
 test("resultado coletivo vazio fica não lançado, sem NaN", () => {

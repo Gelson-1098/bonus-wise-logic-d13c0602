@@ -579,6 +579,7 @@ type CollectiveCriterionResult = {
   target_text: string | null;
   target_value: number | null;
   comparator: string | null;
+  metric_type: string;
   unit: string | null;
   result_value: number | null;
   mixed: boolean;
