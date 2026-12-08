@@ -127,3 +127,13 @@ export async function copyPaymentText(message: string) {
     }
   }
 }
+/** Financial breakdown for the payment report, using the same official composition as the WhatsApp copy. */
+export function paymentBreakdown(entry: PaymentEntry) {
+  const lines = snapshotLines(entry);
+  const block = paymentCollaboratorBlock(entry);
+  const conformity = lines?.find((l) => !l.eliminatory && conformityNames(normalized(l.name)));
+  const totalCents = Math.round(block.total * 100);
+  const conformityCents = block.eliminated || !conformity || conformity.status !== "atingiu" ? 0 : Math.min(Math.round(conformity.awarded * 100), totalCents);
+  const situation = block.eliminated ? "ELIMINADO" : totalCents === 0 ? "INELEGÍVEL" : "PAGAR";
+  return { conformity: conformityCents / 100, others: (totalCents - conformityCents) / 100, total: totalCents / 100, situation };
+}

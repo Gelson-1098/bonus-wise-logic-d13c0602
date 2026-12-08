@@ -9,6 +9,7 @@ import { supabase } from "@/integrations/supabase/client";
 import { transitionPeriod } from "@/lib/bonus.functions";
 import { getBenefitExportData } from "@/lib/benefits.functions";
 import { createBenefitsWorkbook } from "@/lib/benefits-export";
+import { createPaymentWorkbook } from "@/lib/bonus-payment-export";
 import { listPositionsBasic } from "@/lib/rules.functions";
 import { AppShell } from "@/components/app-shell";
 import { PeriodPicker } from "@/components/period-picker";
@@ -68,6 +69,7 @@ function PeriodosPage() {
   const [exportStart, setExportStart] = useState({ month: period.month, year: period.year });
   const [exportEnd, setExportEnd] = useState({ month: period.month, year: period.year });
   const [exportStores, setExportStores] = useState<string[]>([]);
+  const [exportKind, setExportKind] = useState<"bonus" | "beneficios">("bonus");
   const [exportStatus, setExportStatus] = useState<"todos" | "aprovados" | "pendentes" | "reprovados">("todos");
 
   const { data: positions } = useQuery({
@@ -85,6 +87,34 @@ function PeriodosPage() {
       if (result.error) throw new Error(result.error.message);
       return result.data ?? [];
     },
+  });
+
+  const bonusExportMutation = useMutation({
+    mutationFn: async () => {
+      const start = exportStart.year * 100 + exportStart.month, end = exportEnd.year * 100 + exportEnd.month;
+      if (start > end) throw new Error("O período inicial deve ser anterior ao final.");
+      const ids = exportStores.length ? (authorizedStores ?? []).filter((s) => exportStores.includes(s.name)).map((s) => s.id) : (authorizedStores ?? []).map((s) => s.id);
+      if (!ids.length) throw new Error("Nenhuma loja autorizada.");
+      const { data, error } = await supabase.from("bonus_periods")
+        .select("month,year,stores(name),employee_period_entries(calculated_value,approved_value,result_status,no_bonus,calc_snapshot,position_id,employees(full_name))")
+        .gte("year", exportStart.year).lte("year", exportEnd.year).in("store_id", ids);
+      if (error) throw new Error(error.message);
+      return (data ?? []).filter((p) => p.year * 100 + p.month >= start && p.year * 100 + p.month <= end).map((p) => ({
+        store: (p.stores as unknown as { name: string } | null)?.name ?? "—", month: p.month, year: p.year,
+        entries: (p.employee_period_entries as unknown as Array<{ calculated_value: number | null; approved_value: number | null; result_status: string | null; no_bonus: boolean | null; calc_snapshot: unknown; position_id: string | null; employees: { full_name: string } | null }>).map((e) => ({
+          name: e.employees?.full_name ?? "—",
+          position: (e.position_id && (positions ?? []).find((x) => x.id === e.position_id)?.name) || "—",
+          result_status: e.result_status, no_bonus: e.no_bonus, approved_value: e.approved_value, calculated_value: e.calculated_value, calc_snapshot: e.calc_snapshot,
+        })),
+      }));
+    },
+    onSuccess: (groups) => {
+      if (!groups.length) { toast.error("Nenhum período encontrado com esses filtros."); return; }
+      XLSX.writeFile(createPaymentWorkbook(groups, { start: exportStart, end: exportEnd }), `pagamento-bonificacoes-${exportStart.month}-${exportStart.year}-a-${exportEnd.month}-${exportEnd.year}.xlsx`);
+      toast.success("Relatório de pagamento gerado.");
+      setExportOpen(false);
+    },
+    onError: (error: Error) => toast.error("Não foi possível gerar o arquivo", { description: error.message }),
   });
 
   const exportMutation = useMutation({
@@ -213,7 +243,7 @@ function PeriodosPage() {
           <CardHeader className="flex-row flex-wrap items-center justify-between gap-3">
             <div>
               <CardTitle className="text-base">Exportação financeira</CardTitle>
-              <p className="mt-1 text-xs text-muted-foreground">Benefícios oficiais por período, loja e situação.</p>
+              <p className="mt-1 text-xs text-muted-foreground">Pagamento de bonificações ou benefícios oficiais por período e loja.</p>
             </div>
             <Button variant="outline" onClick={() => setExportOpen(true)}><FileSpreadsheet className="size-4" /> Exportar Excel</Button>
           </CardHeader>
@@ -319,13 +349,23 @@ function PeriodosPage() {
 
       <Dialog open={exportOpen} onOpenChange={setExportOpen}>
         <DialogContent className="max-w-2xl">
-          <DialogHeader><DialogTitle>Exportar benefícios</DialogTitle></DialogHeader>
+          <DialogHeader><DialogTitle>Exportar Excel</DialogTitle></DialogHeader>
           <div className="space-y-5">
+            <div className="space-y-2">
+              <Label>Relatório</Label>
+              <Select value={exportKind} onValueChange={(v) => setExportKind(v as typeof exportKind)}>
+                <SelectTrigger><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="bonus">Pagamento de bonificações</SelectItem>
+                  <SelectItem value="beneficios">Benefícios</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
             <div className="grid gap-4 sm:grid-cols-2">
               <div className="space-y-2"><Label>Período inicial</Label><PeriodPicker month={exportStart.month} year={exportStart.year} onChange={setExportStart} /></div>
               <div className="space-y-2"><Label>Período final</Label><PeriodPicker month={exportEnd.month} year={exportEnd.year} onChange={setExportEnd} /></div>
             </div>
-            <div className="space-y-2">
+            {exportKind === "beneficios" && <div className="space-y-2">
               <Label>Situação</Label>
               <Select value={exportStatus} onValueChange={(value) => setExportStatus(value as typeof exportStatus)}>
                 <SelectTrigger><SelectValue /></SelectTrigger>
@@ -335,7 +375,7 @@ function PeriodosPage() {
                 </SelectContent>
               </Select>
               <p className="text-xs text-muted-foreground">Fechado corresponde a Aprovado; Estimado corresponde a Pendente. Benefícios não possuem estado Reprovado.</p>
-            </div>
+            </div>}
             <div className="space-y-2">
               <div className="flex items-center justify-between gap-3"><Label>Lojas</Label><Button variant="ghost" size="sm" onClick={() => setExportStores([])}>Todas as autorizadas</Button></div>
               <div className="grid max-h-48 gap-2 overflow-y-auto rounded-md border p-3 sm:grid-cols-2">
@@ -349,7 +389,7 @@ function PeriodosPage() {
             </div>
             <div className="flex justify-end gap-2">
               <Button variant="outline" onClick={() => setExportOpen(false)}>Cancelar</Button>
-              <Button disabled={exportMutation.isPending} onClick={() => exportMutation.mutate()}><Download className="size-4" /> {exportMutation.isPending ? "Gerando…" : "Gerar arquivo"}</Button>
+              <Button disabled={exportMutation.isPending || bonusExportMutation.isPending} onClick={() => exportKind === "bonus" ? bonusExportMutation.mutate() : exportMutation.mutate()}><Download className="size-4" /> {exportMutation.isPending || bonusExportMutation.isPending ? "Gerando…" : "Gerar arquivo"}</Button>
             </div>
           </div>
         </DialogContent>

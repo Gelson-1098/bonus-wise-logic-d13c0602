@@ -20,3 +20,4 @@
 - Bonus decision columns (period approval/close/pay, entry values/status/snapshot/position, criterion results) are guarded by DB triggers/RLS for non-Master; the official calculation writes them via the server admin client after RLS-validated reads, to prevent self-approved payouts.
 - Internal Benefits store selection resolves exact registered identities before external aliases; employee imports update existing IDs by verified identity without rewriting monthly snapshots, to avoid duplicate people and preserve history.
 - Employee deactivation filters open Benefits and Bonus filling and Bonus submission validation, while approved/closed/paid records stay intact; this avoids requiring inactive staff without deleting historical payouts.
+- Bonus payment Excel export reuses the WhatsApp copy's official composition (paymentBreakdown) in one sheet; eliminated rows show but never add to totals.
